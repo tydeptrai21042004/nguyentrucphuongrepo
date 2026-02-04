@@ -1,0 +1,276 @@
+## Skin Cancer Detection (HAM10000 / ISIC) — Capstone Project
+
+This capstone builds an end-to-end ML pipeline for **skin lesion classification** using the **HAM10000 (ISIC)** dataset.
+
+It supports:
+
+* **Binary classification**: Benign vs Malignant (per project spec)
+* **Multi-class classification**: 7 pigmented lesion types
+* **CNN training on raw images (GPU)**
+* **SVM trained on CNN embeddings**
+* **Web demo** (Flask backend + HTML/CSS/JS frontend) that loads `.pth` and predicts from uploaded images
+
+> ⚠️ **Disclaimer**: Educational use only. Not a medical device and not a substitute for professional diagnosis.
+
+---
+
+## 1. Objectives
+
+* Build an end-to-end ML workflow: **Preprocessing → Training → Evaluation → Demo**
+* Learn dermatology image classification practices (leakage prevention, imbalance handling)
+* Provide a simple interface to upload an image and get predictions
+* Keep the code modular for future deployment as an API/app
+
+---
+
+## 2. Dataset
+
+* Dataset: **HAM10000**
+* Metadata: `HAM10000_metadata.csv`
+* Image folders:
+
+  * `HAM10000_images_part_1/`
+  * `HAM10000_images_part_2/`
+
+Key metadata fields:
+
+* `dx`: diagnosis label (`nv`, `mel`, `bkl`, `bcc`, `akiec`, `vasc`, `df`)
+* `image_id`: image identifier
+* `lesion_id`: lesion identifier (**used for splitting**)
+* `age`, `sex`, `localization`: optional patient metadata
+
+### Why split by `lesion_id`?
+
+A single lesion can have multiple images. If images from the same `lesion_id` appear in both train and test, it causes **data leakage** and inflates performance.
+✅ Use **GroupShuffleSplit** or **GroupKFold** with `lesion_id` as the group.
+
+---
+
+## 3. Labels
+
+### 3.1 Multi-class task (7 classes)
+
+Classes:
+
+* `nv`, `mel`, `bkl`, `bcc`, `akiec`, `vasc`, `df`
+
+### 3.2 Binary task (project-spec mapping)
+
+* **Malignant (1)**: `mel`, `bcc`, `akiec`, `vasc`
+* **Benign (0)**: `nv`, `bkl`, `df`
+
+---
+
+## 4. Pipeline Overview
+
+### A) Preprocessing
+
+* Filter only valid classes
+* Resolve image file paths from `image_id`
+* Read image → convert to **RGB**
+* Resize to `IMG_SIZE` (e.g., **64×64** or **128×128**)
+* Normalize pixel values to `[0, 1]`
+
+### B) Augmentation (train only, OpenCV)
+
+* Rotate (±15°)
+* Random zoom/crop
+* Horizontal/vertical flip
+* Brightness/contrast jitter
+
+### C) Class imbalance handling
+
+HAM10000 is heavily imbalanced (e.g., `nv` dominates). Use:
+
+* **Weighted CrossEntropyLoss** for CNN training (improves minority recall)
+* (Optional) **WeightedRandomSampler** / oversampling
+
+---
+
+## 5. Models
+
+### 5.1 LeNet-5 (Baseline CNN)
+
+A lightweight baseline CNN to establish a reference:
+
+* Conv → Pool → Conv → Pool → FC → FC → classifier
+  Used for quick experimentation and sanity checks.
+
+### 5.2 SmallResNet (Improved CNN)
+
+A compact ResNet-style CNN designed for better feature learning:
+
+* Residual blocks (skip connections)
+* BatchNorm + ReLU
+* Global average pooling (optional)
+* Final linear layer for classification
+
+Trained in two modes:
+
+* **Binary** (2 outputs)
+* **Multi-class** (7 outputs)
+
+Outputs:
+
+* `cnn_smallresnet_binary.pth`
+* `cnn_smallresnet_multi.pth`
+
+### 5.3 SVM on CNN Embeddings (Hybrid)
+
+A classical ML head trained on deep features:
+
+1. Train a CNN (LeNet-5 or SmallResNet)
+2. Extract **embeddings** from the penultimate layer (feature vector)
+3. Train an **SVM classifier** on these embeddings (binary or multi-class)
+
+This often improves performance when:
+
+* CNN feature extractor is strong
+* Dataset is limited / imbalanced
+* You want a robust linear/nonlinear separator on learned features
+
+---
+
+## 6. Evaluation
+
+For both tasks:
+
+* Accuracy
+* Confusion matrix (+ heatmap)
+* Classification report (precision/recall/F1)
+
+Binary-only additions:
+
+* ROC-AUC + ROC curve
+* Optional threshold tuning (e.g., prioritize malignant recall)
+
+Robust reporting:
+
+* **GroupKFold cross-validation** using `lesion_id`
+
+---
+
+## 7. Repository Structure
+
+```text
+project/
+├── notebooks/
+│   └── train_ham10000.ipynb
+├── src/
+│   ├── model_def.py        # LeNet-5 + SmallResNet definitions
+│   ├── dataset.py          # HAMDataset + OpenCV augmentation
+│   ├── train.py            # CNN training entry (binary + multi-class)
+│   ├── eval.py             # metrics, confusion matrix, ROC, reports
+│   └── svm_train.py        # extract embeddings + train SVM
+└── web/
+    ├── app.py              # Flask backend (loads .pth, predicts upload)
+    ├── model_def.py        # same architectures used in training
+    ├── models/
+    │   ├── cnn_smallresnet_binary.pth
+    │   └── cnn_smallresnet_multi.pth
+    ├── templates/
+    │   └── index.html
+    └── static/
+        ├── style.css
+        └── app.js
+```
+
+---
+
+## 8. Training (Kaggle / GPU)
+
+### Requirements
+
+* Kaggle notebook with GPU: **Settings → Accelerator → GPU**
+* Add dataset: `skin-cancer-mnist-ham10000`
+
+### Steps
+
+1. Load metadata and resolve image paths
+2. Split train/test by `lesion_id`
+3. Train CNN:
+
+   * LeNet-5 baseline (optional)
+   * SmallResNet (binary + multi-class)
+4. Evaluate (confusion matrix + report)
+5. Extract embeddings → train SVM (optional)
+6. (Optional) GroupKFold CV and ROC-AUC
+
+Outputs:
+
+* `cnn_smallresnet_multi.pth`
+* `cnn_smallresnet_binary.pth`
+
+---
+
+## 9. Web Demo (Flask + HTML/CSS/JS)
+
+### Setup
+
+From `web/`:
+
+```bash
+pip install -r requirements.txt
+```
+
+Place trained models in:
+
+```text
+web/models/
+  cnn_smallresnet_binary.pth
+  cnn_smallresnet_multi.pth
+```
+
+Run:
+
+```bash
+python app.py
+```
+
+Open:
+
+* `http://127.0.0.1:5000`
+
+### Demo behavior
+
+* User uploads an image
+* Flask preprocesses (RGB → resize → normalize)
+* Loads `.pth` models and predicts:
+
+  * **Binary** prediction + probability
+  * **Multi-class** prediction + Top-K probabilities
+
+---
+
+## 10. Extensions
+
+* Improve robustness:
+
+  * Focal Loss
+  * WeightedRandomSampler / oversampling
+  * Stronger backbones (e.g., pretrained EfficientNet/MobileNet)
+* Deploy:
+
+  * FastAPI REST API
+  * Docker container
+  * HuggingFace Spaces
+* UI upgrades:
+
+  * Streamlit or React frontend
+
+---
+
+## 11. Best Practices
+
+* Prevent leakage: split by `lesion_id`
+* Fix random seeds for reproducibility
+* Use balanced metrics (macro-F1 / per-class recall)
+* Always include medical-use disclaimer
+
+---
+
+## 12. References
+
+* HAM10000: Tschandl et al., *Scientific Data*, 2018.
+* ISIC Challenge (overview): Codella et al., arXiv:1902.03368
+

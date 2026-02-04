@@ -1,0 +1,5 @@
+flask==3.0.3
+torch
+numpy
+pillow
+opencv-python-headless
